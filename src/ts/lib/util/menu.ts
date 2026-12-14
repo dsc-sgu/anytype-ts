@@ -1,4 +1,5 @@
 import raf from 'raf';
+import { findMemberProfile } from 'Lib/memberProfile';
 import { observable } from 'mobx';
 import { setRange } from 'selection-ranges';
 import Locale from 'dist/lib/json/locale.json';
@@ -1400,6 +1401,30 @@ class UtilMenu {
 	};
 
 	participant (object: any, param: Partial<I.MenuParam>) {
+		const spaceId = S.Common.space;
+		const id = object.id?.startsWith('_participant_') ? object.id : U.Space.getParticipantId(spaceId, object.identity);
+		const from = keyboard.getRootId(false);
+
+		// Keep the usual account actions when already viewing this member.
+		if ((from == id) || (object.spaceId && (object.spaceId != spaceId))) {
+			this.participantMenu(object, param);
+			return;
+		};
+
+		findMemberProfile(spaceId, S.Record.typeKeyMapGet(J.Constant.typeKey.profile), id, personId => {
+			if ((spaceId != S.Common.space) || (from != keyboard.getRootId(false))) {
+				return;
+			};
+			if (personId) {
+				// Open the member, not the editable Person supplying its body.
+				U.Object.openRoute({ ...object, id, spaceId, layout: I.ObjectLayout.Participant });
+			} else {
+				this.participantMenu(object, param);
+			};
+		});
+	};
+
+	private participantMenu (object: any, param: Partial<I.MenuParam>) {
 		S.Menu.open('participant', {
 			className: 'fixed',
 			classNameWrap: 'fromPopup',

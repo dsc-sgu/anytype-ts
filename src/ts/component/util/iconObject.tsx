@@ -2,6 +2,7 @@ import React, { useRef, useState, useEffect, forwardRef, useImperativeHandle } f
 import { Icon, IconEmoji } from 'Component';
 
 import { getIcon, getIconSvg } from './icons';
+import { profileImage } from 'Lib/memberProfile';
 import * as I from 'Interface';
 
 interface Props {
@@ -319,9 +320,15 @@ const IconObject = forwardRef<IconObjectRefProps, Props>((props, ref) => {
 		case I.ObjectLayout.Participant: {
 			icn = icn.concat([ 'iconImage', `c${iconSize}` ]);
 
-			if (iconImage) {
+			let image = iconImage;
+			if (!image && (layout == I.ObjectLayout.Human) && !isDeleted && (object.type == S.Record.typeKeyMapGet(J.Constant.typeKey.profile))) {
+				const links = object.links || S.Detail.getRaw(id, id, [ 'links' ]).links;
+				image = profileImage({ links, spaceId: object.spaceId }, S.Common.space, id => U.Space.getParticipant(id));
+			};
+
+			if (image) {
 				cn.push('withImage');
-				icon = <img src={S.Common.imageUrl(iconImage, size * 2)} className={icn.join(' ')} />;
+				icon = <img src={S.Common.imageUrl(image, size * 2)} className={icn.join(' ')} />;
 			} else {
 				icon = <img src={userSvg()} className={icn.join(' ')} />;
 			};

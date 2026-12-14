@@ -1,5 +1,12 @@
 @import "~scss/_mixins";
 
+.openPersonCard {
+	display: inline-flex; align-items: center; gap: 6px;
+	padding: 0; border: 0; background: none; font: inherit; color: var(--color-control-active); cursor: pointer; flex-shrink: 0;
+	.icon { flex-shrink: 0; color: inherit; }
+	&:hover, &:focus-visible { text-decoration: underline; }
+}
+
 .blocks {
 	.block.blockFeatured { 
 		@include text-common; line-height: 24px; color: var(--color-text-secondary); padding: 0px 0px 24px 0px; white-space: nowrap; display: flex; 
@@ -18,6 +25,21 @@
 			}
 		}
 		.listColumn {
+			> .memberIdentity .cell {
+				min-width: 0;
+				.cellContent { cursor: pointer; }
+				.cellContent .name { @include text-overflow-nw; display: block; }
+				&:hover { background: var(--color-shape-highlight-light); }
+			}
+			// Align the action with the value column of the native relation rows.
+			> .openPersonCard {
+				display: flex; width: fit-content; max-width: 70%; margin-inline-start: max(30%, 40px);
+				padding: 5px 8px; line-height: 22px; border-radius: 8px; color: var(--color-text-secondary);
+				white-space: normal; text-align: start; transition: background $transitionCommon;
+				&:hover, &:focus-visible {
+					background: var(--color-shape-highlight-light); color: var(--color-text-primary); text-decoration: none;
+				}
+			}
 			.wrapMenu { display: none; }
 			> span.isHighlighted { background: var(--color-shape-highlight-medium); border-radius: 8px; }
 		}
