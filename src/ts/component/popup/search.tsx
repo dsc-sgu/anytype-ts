@@ -4,6 +4,9 @@ import { Icon, Loader, IconObject, EmptySearch, Label, Filter, ObjectType, Objec
 import * as I from 'Interface';
 import { focus } from 'Lib/focus';
 import Storage from 'Lib/storage';
+import useMemberResults from 'Hook/useMemberResults';
+import PersonCardLink from 'Component/util/personCardLink';
+import { mergePeopleMatches } from 'Lib/memberResults';
 import { matchSpaces, matchPeople, groupMatchLimit, parseCommandQuery, dateSectionKey } from 'Lib/searchMatch';
 
 const HEIGHT_SECTION = 28;
@@ -855,6 +858,11 @@ const PopupSearch = forwardRef<{}, I.Popup>((props, ref) => {
 	const getScopeId = (): string => {
 		return tokensRef.current.find(it => it.kind == 'space')?.id || '';
 	};
+
+	const memberResults = useMemberResults(onObjectSelect ? null : getScopeId(), false, () => {
+		listEpochRef.current++;
+		setDummy(prev => prev + 1);
+	});
 
 	// The scope is the current space - the local data path (space stores, fulltext
 	// highlights, settings rows, create actions). Not the inverse of isGlobal(): a scope
@@ -3199,6 +3207,14 @@ const PopupSearch = forwardRef<{}, I.Popup>((props, ref) => {
 
 		let items = S.Record.checkHiddenObjects(itemsRef.current);
 
+		// Do not collapse explicit Human/type filters, drill-downs or object pickers.
+		if (filter && !mode.tokens && !onObjectSelect && memberResults.current && (mode.spaceId == getScopeId())) {
+			items = memberResults.current.search(items, id => {
+				return (S.Common.space && (id == U.Space.getParticipantId(S.Common.space, U.Space.getAccountFromParticipantId(id)))) ?
+					U.Space.getParticipant(id) : GLOBAL_DEPS.participants.get(id);
+			}, filter);
+		};
+
 		if (!filter && items.length && mode.isSpaceList) {
 			// The vault's own order - no recency toggle to offer
 			items.unshift({ name: translate('popupSearchTypeChannels'), isSection: true });
@@ -3369,7 +3385,8 @@ const PopupSearch = forwardRef<{}, I.Popup>((props, ref) => {
 				injectCacheRef.current = { key: filter, rows };
 			};
 
-			const injected = injectCacheRef.current.rows;
+			const injected = mergePeopleMatches(injectCacheRef.current.rows, items)
+				.filter((it, i, rows) => !it.isSection || (rows[i + 1] && !rows[i + 1].isSection));
 
 			// The Objects header exists only in a mixed (sectioned) list - a flat list
 			// stays unlabeled as before. Outside the cache: it depends on the backend
@@ -3753,6 +3770,11 @@ const PopupSearch = forwardRef<{}, I.Popup>((props, ref) => {
 			if (item.isObject) {
 				if (onObjectSelect) {
 					onObjectSelect(item);
+					return;
+				};
+
+				if (item.isLinkedMember) {
+					U.Object.openRoute(item);
 					return;
 				};
 
@@ -4461,6 +4483,10 @@ const PopupSearch = forwardRef<{}, I.Popup>((props, ref) => {
 
 			// The caption's segments, bullet-joined between non-empty parts only
 			const captionParts: any[] = [ captionLead ].filter(it => it);
+
+			if (item.isLinkedMember && item.linkedProfileId) {
+				captionParts.push(<PersonCardLink profileId={item.linkedProfileId} spaceId={item.spaceId} close={close} />);
+			};
 
 			if (creatorLabel) {
 				captionParts.push(creatorObject ? (

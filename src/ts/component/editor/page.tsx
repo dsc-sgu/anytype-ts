@@ -4,6 +4,7 @@ import { throttle } from 'lodash';
 import { Icon, DropTarget, EditorControls, CommentSection, Block } from 'Component';
 import PageHeadEditor from 'Component/page/elements/head/editor';
 import Children from 'Component/page/elements/children';
+import MemberProfile from 'Component/util/memberProfile';
 import TableOfContents from 'Component/page/elements/tableOfContents';
 import * as I from 'Interface';
 import Storage from 'Lib/storage';
@@ -3336,17 +3337,19 @@ const EditorPage = forwardRef<I.BlockRef, Props>((props, ref) => {
 				<div className="blocks">
 					<Icon id="button-block-add" name="plus/blockAdd" className="buttonAdd" size={19} onClick={onAdd} />
 
-					<PageHeadEditor 
-						{...props} 
-						ref={headerRef}
-						onKeyDown={onKeyDownBlock}
-						onKeyUp={onKeyUpBlock}  
-						onMenuAdd={onMenuAdd}
-						onPaste={onPasteEvent}
-						setLayoutWidth={setLayoutWidth}
-						readonly={readonly}
-						getWrapperWidth={getWrapperWidth}
-					/>
+					<MemberProfile participantId={U.Object.isParticipantLayout(root?.layout) ? rootId : ''} isPopup={isPopup}>
+						<PageHeadEditor
+							{...props}
+							ref={headerRef}
+							onKeyDown={onKeyDownBlock}
+							onKeyUp={onKeyUpBlock}
+							onMenuAdd={onMenuAdd}
+							onPaste={onPasteEvent}
+							setLayoutWidth={setLayoutWidth}
+							readonly={readonly}
+							getWrapperWidth={getWrapperWidth}
+						/>
+					</MemberProfile>
 
 					<Children
 						{...props}

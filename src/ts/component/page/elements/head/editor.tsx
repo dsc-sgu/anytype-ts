@@ -20,9 +20,10 @@ const PageHeadEditor = forwardRef<RefProps, Props>((props, ref) => {
 	const wrapperRef = useRef(null);
 	const check = U.Data.checkDetails(rootId, rootId, []);
 	const isBookmark = U.Object.isBookmarkLayout(check.layout);
+	const align = U.Object.isParticipantLayout(check.layout) ? I.BlockHAlign.Left : check.layoutAlign;
 	const header = S.Block.getLeaf(rootId, 'header');
 	const cover = new M.Block({ id: rootId + '-cover', type: I.BlockType.Cover, hAlign: check.layoutAlign, childrenIds: [], fields: {}, content: {} });
-	const icon: any = new M.Block({ id: rootId + '-icon', type: I.BlockType.IconPage, hAlign: check.layoutAlign, childrenIds: [], fields: {}, content: {} });
+	const icon: any = new M.Block({ id: rootId + '-icon', type: I.BlockType.IconPage, hAlign: align, childrenIds: [], fields: {}, content: {} });
 
 	if (U.Object.isInHumanLayouts(check.layout)) {
 		icon.type = I.BlockType.IconUser;
@@ -258,7 +259,7 @@ const PageHeadEditor = forwardRef<RefProps, Props>((props, ref) => {
 					readonly={readonly}
 					index={0}
 					block={header}
-					contextParam={{ hAlign: check.layoutAlign }}
+					contextParam={{ hAlign: align }}
 					onKeyDown={onKeyDown}
 					onKeyUp={onKeyUp}
 					onMenuAdd={onMenuAdd}

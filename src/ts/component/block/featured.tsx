@@ -2,6 +2,8 @@ import React, { forwardRef, useRef, useEffect, MouseEvent } from 'react';
 import { observable } from 'mobx';
 import { ObjectType, Cell, Block } from 'Component';
 import { history as historyPopup } from 'Lib/history';
+import { memberHeaderRows } from 'Lib/memberProfile';
+import PersonCardLink, { MemberCardContext } from 'Component/util/personCardLink';
 import * as I from 'Interface';
 import * as M from 'Model';
 
@@ -18,7 +20,9 @@ const BlockFeatured = forwardRef<I.BlockRef, Props>((props, ref) => {
 	const { rootId, traceId, block, size = 18, iconSize = 18, isPopup, readonly, isInsidePreview, onKeyDown, onKeyUp } = props;
 	const allowedValue = S.Block.checkFlags(rootId, rootId, [ I.RestrictionObject.Details ]);
 	const check = U.Data.checkDetails(rootId, rootId, []);
-	const { headerRelationsLayout } = check;
+	// Member metadata is a list of fields even when the space uses inline headers.
+	const isMember = U.Object.isParticipantLayout(check.layout);
+	const useColumn = isMember || (check.headerRelationsLayout == I.FeaturedRelationLayout.Column);
 	const nodeRef = useRef(null);
 	const cellRefs = useRef(new Map<string, any>());
 	const menuContext = useRef(null);
@@ -283,8 +287,6 @@ const BlockFeatured = forwardRef<I.BlockRef, Props>((props, ref) => {
 		const allowed = S.Block.checkFlags(rootId, rootId, [ I.RestrictionObject.Type ]);
 		const typeIsDeleted = type._empty_ || type.isDeleted || type.isArchived;
 		const options: any[] = [];
-		const check = U.Data.checkDetails(rootId, rootId, []);
-		const { headerRelationsLayout } = check;
 
 		if (!typeIsDeleted) {
 			options.push({ id: 'open', name: translate('blockFeaturedTypeMenuOpenType') });
@@ -302,7 +304,7 @@ const BlockFeatured = forwardRef<I.BlockRef, Props>((props, ref) => {
 
 		const element = [ `#block-${U.Common.esc(block.id)}`, `#${U.Common.esc(Relation.cellId(PREFIX, 'type', rootId))}` ];
 
-		if (headerRelationsLayout == I.FeaturedRelationLayout.Column) {
+		if (useColumn) {
 			element.push('.cell');
 		};
 
@@ -595,9 +597,8 @@ const BlockFeatured = forwardRef<I.BlockRef, Props>((props, ref) => {
 		return !readonly && !relation.isReadonlyValue;
 	};
 
-	const getItems = (): any[] => {
-		const storeId = getStoreId();
-		const short = S.Detail.get(rootId, storeId, [ 'type', 'targetObjectType', 'layout', 'featuredRelations', 'headerRelationsLayout' ], true);
+	const getItems = (contextId = rootId, storeId = getStoreId()): any[] => {
+		const short = S.Detail.get(contextId, storeId, [ 'type', 'targetObjectType', 'layout', 'featuredRelations', 'headerRelationsLayout' ], true);
 		const keys = Relation.getArrayValue(short.featuredRelations).filter(it => it != 'description');
 
 		let ret = [];
@@ -614,11 +615,19 @@ const BlockFeatured = forwardRef<I.BlockRef, Props>((props, ref) => {
 			ret = keys.map(it => S.Record.getRelationByKey(it));
 		};
 
+		if (U.Object.isParticipantLayout(short.layout) && !ret.some(it => it?.relationKey == 'identity')) {
+			ret.push(S.Record.getRelationByKey('identity'));
+		};
 		return ret.filter(it => it && !it.isDeleted && !it.isArchived);
 	};
 
 	const items = getItems();
 	const object = getObject();
+	const { profileId, rootId: cardRootId } = React.useContext(MemberCardContext);
+	const cardItems = isMember && cardRootId ? getItems(cardRootId, cardRootId) : [];
+	const rows = cardItems.length ? memberHeaderRows(
+		items, object, cardItems, S.Detail.getRaw(cardRootId, cardRootId, cardItems.map(it => it.relationKey)),
+	) : items.map(relation => ({ relation, fromCard: false }));
 
 	return (
 		<div 
@@ -628,28 +637,36 @@ const BlockFeatured = forwardRef<I.BlockRef, Props>((props, ref) => {
 			onKeyDown={onKeyDownHandler} 
 			onKeyUp={onKeyUpHandler}
 		>
-			{headerRelationsLayout == I.FeaturedRelationLayout.Column ? (
+			{useColumn ? (
 				<div className="listColumn">
-					{items.map((relation: any) => {
+					{rows.map(({ relation, fromCard }) => {
 						const id = Relation.cellId(PREFIX, relation.relationKey, object.id);
 						const value = object[relation.relationKey];
+						const isIdentity = isMember && (relation.relationKey == 'identity');
 
-						if (readonly && Relation.isEmpty(value)) {
+						if (!fromCard && readonly && Relation.isEmpty(value)) {
 							return null;
 						};
 
-						const canEdit = !readonly && allowedValue && !relation.isReadonlyValue;
+						const canEdit = !fromCard && !readonly && allowedValue && !relation.isReadonlyValue;
 						const passParam: any = {};
 
 						if (relation.relationKey == 'type') {
 							passParam.onCellClick = onType;
 						};
+						if (isIdentity) {
+							passParam.onCellClick = (e: MouseEvent<HTMLElement>) => onCellMenu('identity', 'dataviewText', {
+								element: e.currentTarget, width: 288,
+							}, {
+								value, noResize: true, canEdit: false, onChange: undefined,
+							});
+						};
 
 						return (
-							<span id={id} key={relation.id}>
+							<span id={id} key={relation.id} className={isIdentity ? 'memberIdentity' : undefined}>
 								<Block
 									{...props}
-									rootId={rootId}
+									rootId={fromCard ? cardRootId : rootId}
 									block={new M.Block({ id: relation.id, type: I.BlockType.Relation, content: { key: relation.relationKey } })}
 									readonly={!canEdit}
 									isSelectionDisabled={true}
@@ -659,6 +676,7 @@ const BlockFeatured = forwardRef<I.BlockRef, Props>((props, ref) => {
 							</span>
 						);
 					})}
+					{isMember && profileId ? <PersonCardLink profileId={profileId} spaceId={S.Common.space} /> : null}
 				</div>
 			) : (
 				<div className="listInline">

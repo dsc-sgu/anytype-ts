@@ -2,6 +2,7 @@ import React, { forwardRef, useRef, useState, useEffect, useImperativeHandle } f
 import { AutoSizer, CellMeasurer, InfiniteLoader, List, CellMeasurerCache } from 'react-virtualized';
 import { Filter, MenuItemVertical, Loader, ObjectName, ObjectType } from 'Component';
 import * as I from 'Interface';
+import useMemberResults from 'Hook/useMemberResults';
 
 const LIMIT_HEIGHT = 20;
 const LIMIT_TYPE = 2;
@@ -28,6 +29,12 @@ const MenuDataviewObjectList = forwardRef<I.MenuRef, I.Menu>((props, ref) => {
 	const itemsRef = useRef<any[]>([]);
 	const offsetRef = useRef(0);
 	const n = useRef(-1);
+	const accepts = (key: string) => !data.types?.length || data.types.includes(S.Record.typeKeyMapGet(key));
+	const both = canEdit && !data.filters?.length && !dataChange && accepts(J.Constant.typeKey.participant) && accepts(J.Constant.typeKey.profile);
+	const memberResults = useMemberResults(both ? S.Common.space : null, true, () => {
+		setDummy(prev => prev + 1);
+		position();
+	});
 
 	useEffect(() => {
 		rebind();
@@ -155,7 +162,7 @@ const MenuDataviewObjectList = forwardRef<I.MenuRef, I.Menu>((props, ref) => {
 		};
 
 		if (canEdit) {
-			ret = ret.filter(it => !value.includes(it.id));
+			ret = (both && memberResults.current) ? memberResults.current.choices(ret, value, data.record?.id || data.rootId) : ret.filter(it => !value.includes(it.id));
 		};
 		if (typeNames) {
 			ret.unshift({ isSection: true, name: typeNames });
