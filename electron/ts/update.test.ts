@@ -162,7 +162,7 @@ describe('DSC updates', () => {
 		emitter().emit('update-available', { version: '0.57.7-dsc.2' });
 		await Promise.resolve();
 		expect(mocks.dialog).toHaveBeenCalledOnce();
-		expect(mocks.open).toHaveBeenCalledWith('https://github.com/nrydanov/anytype-ts/releases/tag/v0.57.7-dsc.2');
+		expect(mocks.open).toHaveBeenCalledWith('https://github.com/dsc-sgu/anytype-ts/releases/tag/v0.57.7-dsc.2');
 		expect(mocks.downloadUpdate).not.toHaveBeenCalled();
 	});
 });

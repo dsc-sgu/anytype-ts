@@ -110,7 +110,7 @@ class UpdateManager {
 			cancelId: 1,
 		});
 		if (response === 0) {
-			await shell.openExternal(`https://github.com/nrydanov/anytype-ts/releases/tag/v${version}`);
+			await shell.openExternal(`https://github.com/dsc-sgu/anytype-ts/releases/tag/v${version}`);
 		};
 	};
 

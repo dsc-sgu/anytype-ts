@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.repository == 'nrydanov/anytype-ts' && github.event.created && !github.event.deleted
+    if: github.repository == 'dsc-sgu/anytype-ts' && github.event.created && !github.event.deleted
     strategy:
       fail-fast: false
       matrix:
@@ -117,7 +117,7 @@ jobs:
               END { if (!found || !rev) exit 1; print rev }' >> "$RUNNER_TEMP/revisions"
           done
           test "$(sort -u "$RUNNER_TEMP/revisions" | wc -l)" -eq 1
-          grep -F 'github.com/nrydanov/anytype-ts/releases/latest/download' "$resources/app-update.yml"
+          grep -F 'github.com/dsc-sgu/anytype-ts/releases/latest/download' "$resources/app-update.yml"
           cp "dist/dsc-$PLATFORM.yml" output/
           grep -Fx "version: $VERSION" "output/dsc-$PLATFORM.yml"
       - uses: actions/upload-artifact@v4
@@ -162,7 +162,19 @@ jobs:
             echo "::error::Refusing to roll back Latest from $newest to $GITHUB_REF_NAME"
             exit 1
           fi
+          base=${GITHUB_REF_NAME%-dsc.*}
+          notes="$RUNNER_TEMP/release.md"
+          {
+            if grep -Fq "$base-dsc." <<< "$published"; then
+              printf '> Базовая версия Anytype не изменилась с предыдущей сборки DSC. Ниже приведён полный состав этой версии.\n\n'
+            fi
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GH_REPO/contents/docs/releases/dsc/$base.md?ref=$GITHUB_SHA"
+            printf '\n---\n\nНеофициальная сборка DSC · [Исходный код](https://github.com/%s/commit/%s) · Linux x86-64 (AppImage) · macOS Apple Silicon (ZIP, подпись ad hoc, без нотариального заверения Apple).\n' "$GH_REPO" "$GITHUB_SHA"
+          } > "$notes"
+          grep -Fxq '## Что изменилось в Anytype' "$notes"
+          grep -Fxq '## Что дополнительно исправлено в DSC' "$notes"
           gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Anytype DSC $GITHUB_REF_NAME" \
-            --notes "Unofficial build from $GITHUB_SHA. Linux x86_64 AppImage; macOS arm64 ZIP (ad hoc, not notarized)." \
+            --notes-file "$notes" \
             Anytype-* dsc-*.yml SHA256SUMS
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest

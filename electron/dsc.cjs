@@ -4,7 +4,7 @@ const release = process.env.VERSION;
 if (!/^\d+\.\d+\.\d+-dsc\.[1-9]\d*$/.test(release) || release.split('-')[0] !== version) {
 	throw new Error('DSC tag must match package.json');
 }
-const publish = [{ provider: 'generic', channel: 'dsc', url: 'https://github.com/nrydanov/anytype-ts/releases/latest/download/' }];
+const publish = [{ provider: 'generic', channel: 'dsc', url: 'https://github.com/dsc-sgu/anytype-ts/releases/latest/download/' }];
 module.exports = {
 	...build,
 	beforeBuild: null, // use only the verified dist/anytypeHelper
