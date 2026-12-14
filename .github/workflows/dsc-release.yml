@@ -1,0 +1,168 @@
+name: DSC Desktop release
+on:
+  push:
+    tags: ['v*.*.*-dsc.*']
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'nrydanov/anytype-ts' && github.event.created && !github.event.deleted
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            osname: mac
+            arch: darwin-arm64
+            protoc: osx-universal_binary
+            sha: 123d184419b1b83b36e463bc7ee8345b4376e691af0865b4e43c7d8ac459f972
+          - os: ubuntu-22.04
+            osname: linux
+            arch: linux-amd64
+            protoc: linux-x86_64
+            sha: 0502f286ac9ed860b629a7965a14527b1f2dd131e4283fa23c2d7f184672aa9a
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      HUSKY: '0'
+      ELECTRON_SKIP_NOTARIZE: '1'
+      ELECTRON_SKIP_SENTRY: '1'
+      NODE_OPTIONS: --max-old-space-size=8192
+      npm_config_min_release_age: '7'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate the tag against the checked-out source
+        run: |
+          [[ $GITHUB_REF_NAME =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-dsc\.[1-9][0-9]*$ ]]
+          base=${BASH_REMATCH[1]}
+          test "$(jq -r .version package.json)" = "$base"
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.3'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+          cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.13'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev
+      - name: Fetch the pinned Heart and protoc
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ matrix.arch }}
+          PROTOC: ${{ matrix.protoc }}
+          PROTOC_SHA: ${{ matrix.sha }}
+        run: |
+          version=$(cat middleware.version)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          archive="js_v${version}_${TARGET}.tar.gz"
+          cd "$RUNNER_TEMP"
+          digest=$(gh api "repos/anyproto/anytype-heart/releases/tags/v$version" | jq -er --arg name "$archive" '.assets[] | select(.name==$name) | .digest')
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          curl --retry 3 -fsSL "https://github.com/anyproto/anytype-heart/releases/download/v$version/$archive" -o heart.tar.gz
+          curl --retry 3 -fsSL "https://github.com/protocolbuffers/protobuf/releases/download/v23.4/protoc-23.4-$PROTOC.zip" -o protoc.zip
+          printf '%s  heart.tar.gz\n%s  protoc.zip\n' "${digest#sha256:}" "$PROTOC_SHA" | shasum -a 256 -c -
+          unzip -q protoc.zip -d protoc
+          echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
+          mkdir heart && tar xzf heart.tar.gz -C heart
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p dist/lib/json/generated dist/lib/json/lang
+          cp -R "$RUNNER_TEMP/heart/protobuf/." dist/lib/
+          cp -R "$RUNNER_TEMP/heart/json/." dist/lib/json/generated/
+          install -m 755 "$RUNNER_TEMP/heart/grpc-server" dist/anytypeHelper
+      - run: bun install --frozen-lockfile
+      - run: |
+          bun run update:locale
+          test -s dist/lib/json/lang/en-US.json
+          test -s dist/lib/json/lang/ru-RU.json
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Build the tagged desktop sources
+        run: |
+          bash scripts/generate-protos.sh --from-dist
+          node node_modules/vitest/vitest.mjs run electron/ts/update.test.ts src/ts/lib/util/chat.test.ts src/ts/lib/focus.test.ts src/ts/component/util/chatCounter.test.ts
+          CGO_ENABLED=0 bun run build:nmh
+          bun run build
+      - name: Build native package and updater manifest
+        env:
+          PLATFORM: ${{ matrix.osname }}
+        run: |
+          mkdir output
+          builder=(node_modules/.bin/electron-builder --config electron/dsc.cjs --publish never)
+          if [[ $PLATFORM == mac ]]; then
+            "${builder[@]}" --mac zip --arm64
+            app=dist/mac-arm64/Anytype.app
+            codesign --verify --deep --strict "$app"
+            resources="$app/Contents/Resources"
+            cp dist/Anytype-patched-mac-arm64.zip output/
+          else
+            "${builder[@]}" --linux AppImage --x64
+            resources=dist/linux-unpacked/resources
+            cp dist/Anytype-patched.AppImage output/
+          fi
+          helper="$resources/app.asar.unpacked/dist/anytypeHelper"
+          test -x "$helper"
+          for f in "$RUNNER_TEMP/heart/grpc-server" "$helper"; do
+            go version -m "$f" | awk -v v="v$(cat middleware.version)" '
+              $1=="mod" && $2=="github.com/anyproto/anytype-heart" && $3==v { found=1 }
+              $1=="build" && $2~/^vcs.revision=/ { rev=$2 }
+              END { if (!found || !rev) exit 1; print rev }' >> "$RUNNER_TEMP/revisions"
+          done
+          test "$(sort -u "$RUNNER_TEMP/revisions" | wc -l)" -eq 1
+          grep -F 'github.com/nrydanov/anytype-ts/releases/latest/download' "$resources/app-update.yml"
+          cp "dist/dsc-$PLATFORM.yml" output/
+          grep -Fx "version: $VERSION" "output/dsc-$PLATFORM.yml"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.osname }}
+          path: output/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+  release:
+    needs: build
+    concurrency: dsc-publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: output
+      - name: Publish both packages together
+        working-directory: output
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          for file in Anytype-patched.AppImage Anytype-patched-mac-arm64.zip dsc-linux.yml dsc-mac.yml; do test -s "$file"; done
+          for os in mac linux; do
+            if [[ $os == mac ]]; then file=Anytype-patched-mac-arm64.zip; else file=Anytype-patched.AppImage; fi
+            grep -Fx "path: $file" "dsc-$os.yml"
+            grep -Fx "sha512: $(openssl dgst -sha512 -binary "$file" | openssl base64 -A)" "dsc-$os.yml"
+          done
+          sha256sum Anytype-* dsc-*.yml > SHA256SUMS
+          # A slower build must never replace a newer DSC release as Latest.
+          published=$(gh api --paginate "repos/$GH_REPO/releases" --jq '
+            .[] | select(.draft == false and .prerelease == false) | .tag_name')
+          newest=$(printf '%s\n' "$published" "$GITHUB_REF_NAME" | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+-dsc\.[1-9][0-9]*' | sort -V | tail -1)
+          if [[ $GITHUB_REF_NAME != "$newest" ]]; then
+            echo "::error::Refusing to roll back Latest from $newest to $GITHUB_REF_NAME"
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Anytype DSC $GITHUB_REF_NAME" \
+            --notes "Unofficial build from $GITHUB_SHA. Linux x86_64 AppImage; macOS arm64 ZIP (ad hoc, not notarized)." \
+            Anytype-* dsc-*.yml SHA256SUMS
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

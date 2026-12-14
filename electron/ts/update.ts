@@ -1,4 +1,4 @@
-import { app } from 'electron';
+import { app, dialog, shell } from 'electron';
 import { is } from 'electron-util';
 import { autoUpdater, UpdateInfo } from 'electron-updater';
 import ConfigManager from './config';
@@ -7,7 +7,12 @@ import { AppWindow, DownloadProgress } from './types';
 
 const TIMEOUT_UPDATE = 600 * 1000;
 
+const DSC_VERSION = /^\d+\.\d+\.\d+-dsc\.[1-9]\d*$/;
+const isDsc = () => DSC_VERSION.test(app.getVersion());
+
 class UpdateManager {
+
+	private notifiedVersion = '';
 
 	win: AppWindow | null = null;
 	isUpdating: boolean = false;
@@ -21,7 +26,7 @@ class UpdateManager {
 	};
 
 	init (): void {
-		const { channel } = ConfigManager.config;
+		const channel = isDsc() ? 'dsc' : ConfigManager.config.channel;
 
 		console.log('[UpdateManager].init, channel: ', channel);
 
@@ -31,6 +36,14 @@ class UpdateManager {
 		autoUpdater.autoInstallOnAppQuit = false;
 		autoUpdater.channel = channel;
 
+		if (isDsc()) {
+			// The electron-updater channel setter enables downgrades, even for a fixed channel.
+			autoUpdater.allowDowngrade = false;
+			autoUpdater.disableDifferentialDownload = true;
+			const supported = autoUpdater.isUpdateSupported;
+			autoUpdater.isUpdateSupported = info => DSC_VERSION.test(info.version) && supported(info);
+		};
+
 		this.setTimeout();
 
 		autoUpdater.on('checking-for-update', () => {
@@ -38,6 +51,14 @@ class UpdateManager {
 		});
 
 		autoUpdater.on('update-available', (info: UpdateInfo) => {
+			if (isDsc() && is.macos) {
+				// An ad hoc build cannot authenticate a different build through Squirrel.Mac.
+				if (!this.autoUpdate || this.notifiedVersion != info.version) {
+					this.notifiedVersion = info.version;
+					this.showMacRelease(info.version).catch(err => Util.log('error', String(err)));
+				};
+				return;
+			};
 			this.clearTimeout();
 
 			Util.log('info', `Update available: ${JSON.stringify(info, null, 3)}`);
@@ -54,6 +75,9 @@ class UpdateManager {
 			Util.send(this.win, 'update-error', err, this.autoUpdate, this.isDownloading);
 			this.isUpdating = false;
 			this.isDownloading = false;
+			if (isDsc()) {
+				this.setTimeout();
+			};
 		});
 
 		autoUpdater.on('download-progress', (progress: DownloadProgress) => {
@@ -79,6 +103,17 @@ class UpdateManager {
 		});
 	};
 
+	private async showMacRelease (version: string): Promise<void> {
+		const { response } = await dialog.showMessageBox({
+			message: `Anytype DSC ${version}`,
+			buttons: [ 'Open GitHub Release', 'Later' ],
+			cancelId: 1,
+		});
+		if (response === 0) {
+			await shell.openExternal(`https://github.com/nrydanov/anytype-ts/releases/tag/v${version}`);
+		};
+	};
+
 	isAllowed (): boolean {
 		const { config } = ConfigManager;
 
@@ -102,7 +137,7 @@ class UpdateManager {
 			return false;
 		};
 
-		if (!/-(alpha|beta)/.test(appPatch) && isNaN(appPatch as any)) {
+		if (!isDsc() && !/-(alpha|beta)/.test(appPatch) && isNaN(appPatch as any)) {
 			console.log('[UpdateManager].isAllowed, App version is not valid');
 			return false;
 		};
@@ -111,7 +146,9 @@ class UpdateManager {
 	};
 
 	setChannel (channel: string): void {
-		autoUpdater.channel = channel;
+		if (!isDsc()) {
+			autoUpdater.channel = channel;
+		};
 		this.checkUpdate(false);
 	};
 
