@@ -11,6 +11,6 @@ module.exports = {
 	extraMetadata: { ...build.extraMetadata, version: release },
 	files: [...build.files, 'LICENSE.md'],
 	generateUpdatesFilesForAllChannels: false,
-	mac: { ...build.mac, publish, identity: '-', artifactName: 'Anytype-patched-mac-arm64.zip' },
-	linux: { ...build.linux, publish, artifactName: 'Anytype-patched.AppImage' },
+	mac: { ...build.mac, publish, identity: '-', artifactName: 'Anytype-mac-arm64.zip' },
+	linux: { ...build.linux, publish, artifactName: 'Anytype.AppImage' },
 };

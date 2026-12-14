@@ -102,11 +102,11 @@ jobs:
             app=dist/mac-arm64/Anytype.app
             codesign --verify --deep --strict "$app"
             resources="$app/Contents/Resources"
-            cp dist/Anytype-patched-mac-arm64.zip output/
+            cp dist/Anytype-mac-arm64.zip output/
           else
             "${builder[@]}" --linux AppImage --x64
             resources=dist/linux-unpacked/resources
-            cp dist/Anytype-patched.AppImage output/
+            cp dist/Anytype.AppImage output/
           fi
           helper="$resources/app.asar.unpacked/dist/anytypeHelper"
           test -x "$helper"
@@ -147,13 +147,14 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           test "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
-          for file in Anytype-patched.AppImage Anytype-patched-mac-arm64.zip dsc-linux.yml dsc-mac.yml; do test -s "$file"; done
+          assets=(Anytype.AppImage Anytype-mac-arm64.zip dsc-linux.yml dsc-mac.yml)
+          for file in "${assets[@]}"; do test -s "$file"; done
           for os in mac linux; do
-            if [[ $os == mac ]]; then file=Anytype-patched-mac-arm64.zip; else file=Anytype-patched.AppImage; fi
+            if [[ $os == mac ]]; then file=Anytype-mac-arm64.zip; else file=Anytype.AppImage; fi
             grep -Fx "path: $file" "dsc-$os.yml"
             grep -Fx "sha512: $(openssl dgst -sha512 -binary "$file" | openssl base64 -A)" "dsc-$os.yml"
           done
-          sha256sum Anytype-* dsc-*.yml > SHA256SUMS
+          sha256sum "${assets[@]}" > SHA256SUMS
           # A slower build must never replace a newer DSC release as Latest.
           published=$(gh api --paginate "repos/$GH_REPO/releases" --jq '
             .[] | select(.draft == false and .prerelease == false) | .tag_name')
@@ -176,5 +177,5 @@ jobs:
           grep -Fxq '## Что дополнительно исправлено в DSC' "$notes"
           gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Anytype DSC $GITHUB_REF_NAME" \
             --notes-file "$notes" \
-            Anytype-* dsc-*.yml SHA256SUMS
+            "${assets[@]}" SHA256SUMS
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
