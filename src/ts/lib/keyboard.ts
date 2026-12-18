@@ -4,6 +4,7 @@ import * as Sentry from '@sentry/browser';
 import Storage from 'Lib/storage';
 import { focus } from 'Lib/focus';
 import { membership } from 'Lib/membership';
+import { getResizeDecision } from 'Lib/sidebar';
 
 class Keyboard {
 
@@ -38,6 +39,9 @@ class Keyboard {
 	isCommonDropDisabled = false;
 	isShortcutEditing = false;
 	isShiftPressed = false;
+
+	// Window width at the last resize check: only a narrower window may collapse the vault
+	windowWidth = 0;
 
 	/**
 	 * Initializes keyboard event listeners and shortcuts.
@@ -139,16 +143,32 @@ class Keyboard {
 	};
 
 	onResize () {
-		const { hideSidebar } = S.Common;
 		const container = U.Dom.getPageContainer(false);
-		const cw = container?.clientWidth || 0;
-		const data = sidebar.getData(I.SidebarPanel.Left, false);
-		const threshold = J.Size.sidebar.left.threshold.close;
 
-		if (!data.isClosed && (cw <= threshold)) {
+		// Nothing to measure before the page renders; the first real measurement counts as a narrowing
+		if (!container) {
+			return;
+		};
+
+		const data = sidebar.getData(I.SidebarPanel.Left, false);
+		const windowWidth = window.innerWidth;
+		const { close, open } = getResizeDecision({
+			windowWidth,
+			prevWindowWidth: this.windowWidth,
+			containerWidth: container.clientWidth,
+			leftClosed: data.isClosed,
+			leftSavedClosed: data.savedClosed,
+			leftWidth: data.width,
+			threshold: J.Size.sidebar.left.threshold.close,
+			hideSidebar: S.Common.hideSidebar,
+		});
+
+		this.windowWidth = windowWidth;
+
+		if (close) {
 			sidebar.leftPanelClose(false, false);
 		} else
-		if (!hideSidebar && data.isClosed && !data.savedClosed && (cw > threshold + data.width)) {
+		if (open) {
 			sidebar.leftPanelOpen(data.width, false, false);
 		};
 	};
@@ -723,11 +743,28 @@ class Keyboard {
 			};
 
 			if (prev) {
-				const route = U.Router.getParam(prev.pathname);
+				let route = U.Router.getParam(prev.pathname);
 
 				let substituteIndex = -1;
 				let substitute = '';
+				// AI apps is opened as one entry by its own entry points (a link, Help, the nudge, a backlink): Back is
+				// one ordinary step to where it was opened from, version history included
+				const fromAiApps = (current.page == 'main') && (current.action == 'settings') && (current.id == 'aiApps');
 
+				if (fromAiApps) {
+					substituteIndex = -1;
+
+					// A PIN round trip (… → AI apps → PIN → AI apps) is collapsed first: the PIN entry and the copy of
+					// this page before it go, so Back reaches what was before and Forward this page (B4)
+					const i = this.getAiAppsBackIndex();
+
+					if (i < history.index - 1) {
+						history.entries = [ ...history.entries.slice(0, i + 1), ...history.entries.slice(history.index) ];
+						history.index = i + 1;
+						history.length = history.entries.length;
+					};
+					route = U.Router.getParam(history.entries[history.index - 1]?.pathname);
+				} else
 				if (U.Router.isDoubleRedirect(route.page, route.action)) {
 					substituteIndex = history.index - 2;
 				} else
@@ -763,6 +800,26 @@ class Keyboard {
 		this.restoreSource();
 		this.closeTocSidebar(isPopup);
 		analytics.event('HistoryBack');
+	};
+
+	/**
+	 * Where Back from AI apps lands: the history entry before it, past a PIN round trip (… → AI apps → PIN → AI apps)
+	 * and the copy of the page before the PIN. Reads the history only; onBack collapses it.
+	 * @returns {number} The history index, -1 when there is none.
+	 */
+	getAiAppsBackIndex (): number {
+		const history = U.Router.history;
+		const isPin = (p: any) => (p.page == 'auth') && (p.action == 'pin-check');
+
+		let i = history.index - 1;
+
+		while ((i >= 0) && isPin(U.Router.getParam(history.entries[i].pathname))) {
+			i--;
+		};
+		if ((i < history.index - 1) && (i >= 0) && (history.entries[i].pathname == history.location.pathname)) {
+			i--;
+		};
+		return i;
 	};
 
 	/**
@@ -858,7 +915,7 @@ class Keyboard {
 	 * @param {any} arg - The command argument.
 	 */
 	onCommand (cmd: string, arg: any) {
-		if (!this.isMain() && [ 'search', 'print', 'quickSearchShow' ].includes(cmd) || this.isShortcutEditing) {
+		if (!this.isMain() && [ 'search', 'print', 'quickSearchShow', 'aiConnect' ].includes(cmd) || this.isShortcutEditing) {
 			return;
 		};
 
@@ -910,6 +967,11 @@ class Keyboard {
 
 			case 'contact': {
 				this.onContactUrl();
+				break;
+			};
+
+			case 'aiConnect': {
+				Action.openAiApps(undefined, analytics.route.menuHelp);
 				break;
 			};
 
@@ -1911,6 +1973,25 @@ class Keyboard {
 	};
 
 	/**
+	 * The PIN was entered: on to where the app was going in this tab (the restored route U.Data.onSpaceSwitch kept
+	 * through the PIN, so a pinned tab gets its page back and a waiting AI link opens, B3), else the dashboard.
+	 */
+	onPinChecked () {
+		const { account } = S.Auth;
+		const { redirect } = S.Common;
+
+		this.setPinChecked(true);
+
+		if (account) {
+			redirect ? U.Router.go(redirect, {}) : U.Space.openDashboard();
+		} else {
+			U.Router.go('/auth/select', { replace: true });
+		};
+
+		S.Common.redirectSet('');
+	};
+
+	/**
 	 * Sets the source object.
 	 * @param {any} source - The source object.
 	 */
@@ -2203,13 +2284,23 @@ class Keyboard {
 	};
 
 	/**
+	 * Returns true when a key event belongs to an IME composition, such as the Enter that confirms it.
+	 * Reads only the event itself: the shared isComposition flag can stay stuck when compositionend is lost.
+	 * keyCode 229 also covers browsers that fire compositionend before the confirming keydown (Safari).
+	 * @param {any} e - The keyboard event, native or React synthetic.
+	 */
+	isComposingEvent (e: any): boolean {
+		return Boolean(e.isComposing || e.nativeEvent?.isComposing || (e.keyCode == 229));
+	};
+
+	/**
 	 * Handles a keyboard shortcut.
 	 * @param {string} s - The shortcut name.
 	 * @param {any} e - The event object.
 	 * @param {function} callBack - The callback to execute if shortcut matches.
 	 */
 	shortcut (s: string, e: any, callBack: (pressed: string) => void) {
-		if (!e || !e.key || this.isShortcutEditing) {
+		if (!e || !e.key || this.isShortcutEditing || this.isComposingEvent(e)) {
 			return;
 		};
 

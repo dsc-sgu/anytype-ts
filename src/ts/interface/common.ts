@@ -226,9 +226,12 @@ export enum EdgeType {
 
 export enum Usecase {
 	None		 = 0,
-	GetStarted	 = 1,
 	DataSpace	 = 2,
 	ChatSpace	 = 5,
+	GetStartedTeam		 = 7,
+	GetStartedFriends	 = 8,
+	GetStartedCommunity	 = 9,
+	GetStartedPrivate	 = 10,
 };
 
 export enum HomePredefinedId {
@@ -499,6 +502,7 @@ export interface AppInfo {
 	scope: LocalApiScope;
 	isActive: boolean;
 	grant?: I.LinkAppGrant;
+	lastUsedAt: number; // unix seconds of the key's last authenticated use; 0 means no use recorded yet
 };
 
 // Outcome of one bind attempt of the local JSON API server. listenAddr is the bound address on success

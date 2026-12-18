@@ -7,6 +7,8 @@ import * as Response from './response';
 import type { ClientReadableStream } from 'grpc-web';
 import { ServiceClient } from './service';
 import { unaryInterceptors, streamInterceptors } from './grpc-devtools';
+// Requests and responses that carry API keys or pairing secrets: never in the debug log or DevTools
+import { SKIP_LOG } from './sensitive';
 import * as I from 'Interface';
 import * as M from 'Model';
 import { presence } from '../presence';
@@ -43,6 +45,10 @@ const SKIP_ERROR_CODES = {
 
 // Commands whose response mapper also runs when the RPC returned an error
 const MAP_ON_ERROR = [ 'ObjectListExport', 'ObjectExport', 'MembershipV2GetStatus', 'MembershipV2GetProducts' ];
+
+// Longest a middleware report waits for its storage tags: the Windows drive lookup is bounded at 3s, and
+// whatever it printed by then is used. An unload in the meantime sends the report untagged
+const STORAGE_TAGS_WAIT = 3500;
 
 /**
  * Dispatcher class handles all communication between the Electron frontend
@@ -364,11 +370,22 @@ class Dispatcher {
 
 					console.log('[DebugProfileCreated] event:', mapped);
 
-					Sentry.withScope(scope => {
+					// Storage flags split the reports by where the data lives (network share, cloud folder, USB drive,
+					// exFAT...). S.Common.dataPath is the root AccountSelect opens, set in onInit before that runs.
+					// withStorageTags sends exactly once: tagged within the wait, or untagged on unload
+					const report = (tags: Record<string, string>) => Sentry.withScope(scope => {
 						scope.setLevel('info');
 						scope.setTag('report', 'mw_profile');
 						scope.setTag('reason', reason);
 						scope.setFingerprint([ 'mw-profile', reason ]);
+
+						try {
+							for (const key in tags) {
+								scope.setTag(key, tags[key]);
+							};
+						} catch (e) {
+							console.error('[DebugProfileCreated] storage tags failed:', e);
+						};
 
 						try {
 							scope.setContext('info', JSON.parse(mapped.jsonInfo));
@@ -393,6 +410,8 @@ class Dispatcher {
 
 						Sentry.captureMessage(`MW_${reason}`);
 					});
+
+					U.Common.withStorageTags(S.Common.dataPath, report, STORAGE_TAGS_WAIT);
 					break;
 				};
 
@@ -1551,6 +1570,11 @@ class Dispatcher {
 					break;
 				};
 
+				case 'DeviceListChanged': {
+					U.Dom.eventDispatch(window, 'deviceListChanged');
+					break;
+				};
+
 				case 'MembershipV2Update': {
 					membership.onStatusEvent(mapped.data, mapped.fetchState);
 					break;
@@ -1806,7 +1830,9 @@ class Dispatcher {
 			this.service.request(type, data, this.metadata(), (error: any, response: any) => {
 				if (error) {
 					console.error('GRPC Error', type, error);
-					callBack?.({ error: { code: error.code, description: error.message } });
+					// `transport`: grpc-web made this error (its code is mapped from the HTTP status), heart didn't
+					// answer. A caller that reads a code as heart's own answer must not act on it
+					callBack?.({ error: { code: error.code, description: error.message, transport: true } });
 					return;
 				};
 
@@ -1815,7 +1841,7 @@ class Dispatcher {
 					// eventually completing (e.g. in-flight save accounting) —
 					// silently dropping it would leak their pending state
 					console.error('Empty response', type);
-					callBack?.({ error: { code: 1, description: 'Empty response' } });
+					callBack?.({ error: { code: 1, description: 'Empty response', transport: true } });
 					return;
 				};
 
@@ -1904,6 +1930,10 @@ class Dispatcher {
 	 * @returns True if the request should be logged
 	 */
 	needRequestLog (type: string) {
+		if (SKIP_LOG.includes(type)) {
+			return false;
+		};
+
 		const { config } = S.Common;
 		const debugRequest = config.flagsMw.request;
 		const debugSubscribe = config.flagsMw.subscribe;
@@ -1930,7 +1960,7 @@ class Dispatcher {
 		const { config } = S.Common;
 		const { event, sync, file, subscribe } = config.flagsMw;
 		const fileEvents = [ 'FileLocalUsage', 'FileSpaceUsage' ];
-		const syncEvents = [ 'SpaceSyncStatusUpdate', 'P2pStatusUpdate', 'ThreadStatus', 'AccountRecoveryUpdate' ];
+		const syncEvents = [ 'SpaceSyncStatusUpdate', 'P2pStatusUpdate', 'DeviceListChanged', 'ThreadStatus', 'AccountRecoveryUpdate' ];
 		const subscribeEvents = [ 'SubscriptionAdd', 'SubscriptionRemove', 'SubscriptionCounters', 'SubscriptionPosition' ];
 
 		let check = false;

@@ -7,6 +7,7 @@ import PagePersonal from './personal';
 import PagePhrase from './phrase';
 import PageLanguage from './language';
 import PageApi from './api';
+import PageAiApps from './aiApps';
 
 import PageDataIndex from './data/index';
 import PageDataPublish from './data/publish';
@@ -50,6 +51,7 @@ const Components: any = {
 	membership:			 PageMembership,
 	language:			 PageLanguage,
 	api:				 PageApi,
+	aiApps:				 PageAiApps,
 
 	pinIndex:			 PagePinIndex,
 	pinSelect:			 PagePinSelect,
@@ -84,6 +86,9 @@ const Components: any = {
 // These render their own Header/Footer and full-width wrapper instead of sitting in
 // .settingsPageContainer's 640px column.
 const SKIP_CONTAINER = [ 'set', 'relation', 'archive', 'spaceDeletionAudit' ];
+
+// Tables that use a wider column when the window has room for it
+const WIDE_CONTAINER = [ 'api' ];
 
 const PageMainSettingsIndex = forwardRef<{}, I.PageComponent>((props, ref) => {
 
@@ -183,10 +188,12 @@ const PageMainSettingsIndex = forwardRef<{}, I.PageComponent>((props, ref) => {
 	);
 
 	if (!SKIP_CONTAINER.includes(id)) {
+		const cn = [ 'settingsPageContainer', (WIDE_CONTAINER.includes(id) ? 'isWide' : '') ];
+
 		content = (
 			<>
 				<Header {...props} component="mainSettings" />
-				<div className="settingsPageContainer" id="settingsPageContainer">
+				<div className={cn.join(' ')} id="settingsPageContainer">
 					{content}
 				</div>
 				<Footer component="mainObject" {...props} />

@@ -1,8 +1,12 @@
 import React, { forwardRef, useState, useEffect, useRef } from 'react';
 import { Title, Icon, Button, EmptyState, Label, Switch, Input } from 'Component';
 import * as I from 'Interface';
-import { apiKeySpaceTooltip, apiKeySupportsV1, apiKeyMarkSeen } from 'Lib/apiKey';
+import { apiKeyLastUsed, apiKeySpaceTooltip, apiKeySupportsV1 } from 'Lib/apiKey';
 import { approvalSpaces } from 'Lib/linkApproval';
+import { connectionForKey } from 'Lib/aiConnect/entry';
+import * as aiConnectFlow from 'Lib/aiConnect/flow';
+import ApiKeyAiAppsLink from './apiKeyAiAppsLink';
+import ApiAgentPrompt from './apiAgentPrompt';
 
 const PageMainSettingsApi = forwardRef<I.PageRef, I.PageSettingsComponent>((props, ref) => {
 
@@ -15,6 +19,8 @@ const PageMainSettingsApi = forwardRef<I.PageRef, I.PageSettingsComponent>((prop
 	const statusPort = Number(String(jsonApiStatus?.listenAddr || '').split(':').pop());
 	const port = S.Auth.isValidLocalApiPort(statusPort) ? statusPort : localApi.port;
 	const spaces = approvalSpaces(U.Menu.getVaultItems(), S.Auth.account?.info?.techSpaceId || '');
+	// Read here, where the page observes it (Row is a component of its own)
+	const aiConnections = [ ...S.AiConnect.connectionList ];
 
 	// The date columns are too narrow for a full month name, so they render abbreviated (M is
 	// always 3 characters in every locale); the title keeps the account's own date format.
@@ -181,9 +187,12 @@ const PageMainSettingsApi = forwardRef<I.PageRef, I.PageSettingsComponent>((prop
 		const spaceNames = (grant?.spaceIds || []).map(id => spaces.find(space => space.id == id)?.name || id);
 		const spaceSummary = grant?.allSpaces ? translate('apiKeyAllSpaces') : (spaceNames.length == 1 ? spaceNames[0] : translate('apiKeySpaceCount').replace('%s', String(spaceNames.length)));
 		const expired = item.expireAt && (item.expireAt <= Date.now() / 1000);
-		const expireDate = item.expireAt ? shortDate(item.expireAt) : translate('apiKeyNeverExpires');
+		// Under the Expires header "Never" says it all; the title keeps the full "Never expires"
+		const expireDate = item.expireAt ? shortDate(item.expireAt) : translate('apiKeyExpiry0');
 		const expireTitle = item.expireAt ? fullDate(item.expireAt) : translate('apiKeyNeverExpires');
 		const access = grant ? translate(grant.perm == I.LocalApiPermission.ReadWrite ? 'linkApprovalReadWrite' : 'linkApprovalRead') : translate('apiKeyUnrestricted');
+		const aiConnection = connectionForKey(item.hash, aiConnections);
+		const lastUsed = apiKeyLastUsed(item.lastUsedAt);
 
 		return (
 			<div className="row">
@@ -191,6 +200,7 @@ const PageMainSettingsApi = forwardRef<I.PageRef, I.PageSettingsComponent>((prop
 					<div className="appDetails">
 						<div className="name" title={name}>{name}</div>
 						<div className="keyMeta">{scope}</div>
+						{aiConnection ? <ApiKeyAiAppsLink onClick={() => Action.openAiApps({ connection: aiConnection.id }, analytics.route.settingsApi)} /> : null}
 					</div>
 				</div>
 				<div
@@ -204,6 +214,7 @@ const PageMainSettingsApi = forwardRef<I.PageRef, I.PageSettingsComponent>((prop
 				<div className="col colDate" title={item.createdAt ? fullDate(item.createdAt) : ''}>
 					{item.createdAt ? shortDate(item.createdAt) : ''}
 				</div>
+				<div className="col colLastUsed" title={lastUsed.full}>{lastUsed.short}</div>
 				<div className="col colExpire" title={expireTitle}>
 					{expired ? translate('apiKeyExpired') : expireDate}
 				</div>
@@ -229,8 +240,10 @@ const PageMainSettingsApi = forwardRef<I.PageRef, I.PageSettingsComponent>((prop
 	useEffect(() => {
 		load();
 
-		// Clears the "New" badge the settings sidebar shows on this entry
-		apiKeyMarkSeen();
+		// The connections behind the "Created by AI apps" links
+		if (aiConnectFlow.isDesktop()) {
+			aiConnectFlow.load();
+		};
 	}, []);
 
 	const statusCn = [ 'localApiStatus', (jsonApiStatus?.success ? 'isSuccess' : 'isError') ];
@@ -275,19 +288,24 @@ const PageMainSettingsApi = forwardRef<I.PageRef, I.PageSettingsComponent>((prop
 						<Switch className="big" value={localApi.enabled} onChange={(e: any, v: boolean) => onToggle(v)} />
 					</div>
 				</div>
+				<ApiAgentPrompt enabled={localApi.enabled} status={jsonApiStatus} />
 			</div>
 
 			{list.length ? (
-				<div className="items">
-					<div className="row isHead">
-						<div className="col colSpace">{translate('commonName')}</div>
-						<div className="col colKey">{translate('popupSettingsApiKey')}</div>
-						<div className="col colDate">{translate('popupSettingsApiCreated')}</div>
-						<div className="col colExpire">{translate('apiKeyExpires')}</div>
-						<div className="col colAccess">{translate('linkApprovalPermission')}</div>
-						<div className="col colMore" />
+				// Below its minimum width the table scrolls on its own instead of squeezing its columns
+				<div className="itemsScroll">
+					<div className="items">
+						<div className="row isHead">
+							<div className="col colSpace">{translate('commonName')}</div>
+							<div className="col colKey">{translate('popupSettingsApiKey')}</div>
+							<div className="col colDate">{translate('popupSettingsApiCreated')}</div>
+							<div className="col colLastUsed">{translate('apiKeyLastUsedLabel')}</div>
+							<div className="col colExpire">{translate('apiKeyExpires')}</div>
+							<div className="col colAccess">{translate('linkApprovalPermission')}</div>
+							<div className="col colMore" />
+						</div>
+						{list.map(item => <Row key={item.hash} {...item} />)}
 					</div>
-					{list.map(item => <Row key={item.hash} {...item} />)}
 				</div>
 			) : (
 				<EmptyState

@@ -1,11 +1,13 @@
 
 
 import * as Diff from 'diff';
+import { reaction } from 'mobx';
 import * as I from 'Interface';
 import Storage from 'Lib/storage';
 import Download from 'Lib/download';
 import { focus } from 'Lib/focus';
 import { getExportResultStatus } from 'Lib/util/exportReport';
+import { aiAppsObject } from 'Lib/aiConnect/entry';
 
 class Action {
 
@@ -767,11 +769,16 @@ class Action {
 
 	/**
 	 * Opens the space creation popup with the selected create type.
-	 * @param {I.SpaceCreateType} type - The selected create type (Personal, Group, Join).
+	 * @param {I.SpaceCreateType} type - The selected create type (Personal, Group, Join, Import).
 	 * @param {string} route - The route context for analytics.
 	 * @param {I.SpaceCreateOptions} [options] - Intent the space is created for, and a callback receiving its ID.
 	 */
 	createSpace (type: I.SpaceCreateType, route: string, options?: I.SpaceCreateOptions) {
+		if (type == I.SpaceCreateType.Import) {
+			this.createSpaceFromImport(route, options);
+			return;
+		};
+
 		if (type == I.SpaceCreateType.Group) {
 			const mySharedSpaces = U.Space.getMySharedSpacesList();
 			const { sharedSpacesLimit } = U.Space.getProfile();
@@ -796,6 +803,109 @@ class Action {
 
 		S.Popup.closeAll(null, () => {
 			S.Popup.open('spaceCreate', { data: { type, route, intent, onCreate } });
+		});
+	};
+
+	/**
+	 * Creates a private space from an Anytype export or an authored Any-Block bundle.
+	 * The bundle is imported as a new space, so the middleware applies the name, icon,
+	 * homepage and widgets the bundle declares; the file name is only a placeholder.
+	 * The space opens once the import finishes, and is removed again when nothing could be imported.
+	 * @param {string} route - The route context for analytics.
+	 * @param {I.SpaceCreateOptions} [options] - Callback receiving the new space ID once it is filled.
+	 */
+	createSpaceFromImport (route: string, options?: I.SpaceCreateOptions) {
+		const electron = U.Common.getElectron();
+		const type = I.ImportType.Protobuf;
+		const fileOptions: any = {
+			properties: [ 'openFile' ],
+			filters: [
+				{ name: 'Filtered extensions', extensions: J.Constant.fileExtension.import[type] },
+			],
+		};
+
+		// An unpacked bundle is a folder, which only the macOS dialog picks alongside files
+		if (U.Common.isPlatformMac()) {
+			fileOptions.properties.push('openDirectory');
+		};
+
+		analytics.event('ClickImport', { type, route });
+
+		electron.showOpenDialog(fileOptions).then((result: any) => {
+			const path = result?.filePaths?.[0];
+			if (!path) {
+				return;
+			};
+
+			const onError = (text: string) => {
+				S.Popup.open('confirm', {
+					data: {
+						iconParam: { name: 'popup/header/error', color: 'orange' },
+						title: translate('commonError'),
+						text,
+						canCancel: false,
+					},
+				});
+			};
+
+			const details = {
+				name: String(electron.fileName?.(path) || '').replace(/\.(zip|pb|json)$/i, ''),
+				iconOption: U.Common.rand(1, J.Constant.count.icon),
+				spaceAccessType: I.SpaceAccessType.Private,
+				homepage: I.HomePredefinedId.Widget,
+			};
+
+			analytics.event('ClickImportFile', { type, route });
+			S.Popup.closeAll();
+			Preview.toastShow({ text: translate('toastImportStart') });
+
+			C.WorkspaceCreate(details, I.Usecase.None, (message: any) => {
+				if (message.error.code) {
+					onError(message.error.description);
+					return;
+				};
+
+				const spaceId = message.objectId;
+
+				analytics.event('CreateSpace', { usecase: I.Usecase.None, middleTime: message.middleTime, route, type: I.SpaceCreateType.Import });
+
+				// The request only starts the import; its outcome arrives as the Import notification
+				// for this space, sent once when the import finishes
+				const dispose = reaction(
+					() => S.Notification.list.find(it => (it.type == I.NotificationType.Import) && (it.payload?.spaceId == spaceId)),
+					(item) => {
+						if (!item) {
+							return;
+						};
+
+						dispose();
+
+						const { errorCode } = item.payload;
+						const { PB_NOT_ANYBLOCK_FORMAT, FILE_IMPORT_NO_OBJECTS_IN_ZIP_ARCHIVE, FILE_IMPORT_NO_OBJECTS_IN_DIRECTORY } = J.Error.Code.Import;
+
+						if (!errorCode) {
+							options?.onCreate?.(spaceId);
+							U.Space.openImportTarget(spaceId);
+							return;
+						};
+
+						// Nothing was imported, so the space made for this file alone would only be
+						// left empty under the file name. The notification itself explains the error.
+						// Partial imports keep their space: what made it in stays with the user.
+						if ([ PB_NOT_ANYBLOCK_FORMAT, FILE_IMPORT_NO_OBJECTS_IN_ZIP_ARCHIVE, FILE_IMPORT_NO_OBJECTS_IN_DIRECTORY ].includes(errorCode)) {
+							C.SpaceDelete(spaceId);
+						};
+					},
+				);
+
+				C.ObjectImport(spaceId, { paths: [ path ], noCollection: true }, [], true, type, I.ImportMode.IgnoreErrors, false, false, false, true, (message: any) => {
+					if (message.error.code) {
+						dispose();
+						C.SpaceDelete(spaceId);
+						onError(message.error.description);
+					};
+				});
+			});
 		});
 	};
 
@@ -1396,6 +1506,16 @@ class Action {
 		this.openSettings('spaceShare', route);
 	};
 
+	/**
+	 * Settings ▸ AI apps (§5.8). Once the page loaded it opens the popup for the target: `connection` (a record
+	 * id) → its Manage, `app` (a catalog id) → the card's sheet; then drops the target from the route.
+	 * @param {Object} [target] - What to open: a connection id, or else a catalog id.
+	 * @param {string} [route] - The analytics route of AiConnectOpen.
+	 */
+	openAiApps (target?: { app?: string; connection?: string }, route?: string) {
+		U.Object.openRoute(aiAppsObject(target, route));
+	};
+
 	setChatNotificationMode (spaceId: string, ids: string[], mode: I.NotificationMode, route: string, callBack?: (message: any) => void) {
 		C.PushNotificationSetForceModeIds(spaceId, ids, mode, callBack);
 		analytics.event('ChangeMessageNotificationState', { type: mode, spaceType: I.SpaceType.Data, route });
@@ -1513,21 +1633,24 @@ class Action {
 	 * Re-warns if the user later moves data to a different unsafe location.
 	 */
 	vaultLocationWarningOnStart () {
-		const check = U.Common.checkVaultPath('');
-		if (!check.unsafe) {
-			return;
-		};
+		// A Windows drive letter other than the system one is only known to be a mapped network drive once its
+		// drive lookup lands: wait for it (bounded, never rejects)
+		U.Common.checkVaultPathReady('').then(check => {
+			if (!check || !check.unsafe) {
+				return;
+			};
 
-		const ack = () => Storage.set('vaultLocationWarned', check.path);
+			const ack = () => Storage.set('vaultLocationWarned', check.path);
 
-		if (Storage.get('vaultLocationWarned') == check.path) {
-			return;
-		};
+			if (Storage.get('vaultLocationWarned') == check.path) {
+				return;
+			};
 
-		this.vaultLocationWarning(check, {
-			route: analytics.route.app,
-			onConfirm: ack,
-			onCancel: ack,
+			this.vaultLocationWarning(check, {
+				route: analytics.route.app,
+				onConfirm: ack,
+				onCancel: ack,
+			});
 		});
 	};
 
