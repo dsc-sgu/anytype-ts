@@ -63,6 +63,9 @@ jobs:
         run: |
           version=$(cat middleware.version)
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          revision=$(gh api "repos/anyproto/anytype-heart/commits/v$version" --jq .sha)
+          [[ $revision =~ ^[0-9a-f]{40}$ ]]
+          echo "HEART_REVISION=$revision" >> "$GITHUB_ENV"
           archive="js_v${version}_${TARGET}.tar.gz"
           cd "$RUNNER_TEMP"
           digest=$(gh api "repos/anyproto/anytype-heart/releases/tags/v$version" | jq -er --arg name "$archive" '.assets[] | select(.name==$name) | .digest')
@@ -78,6 +81,8 @@ jobs:
           cp -R "$RUNNER_TEMP/heart/protobuf/." dist/lib/
           cp -R "$RUNNER_TEMP/heart/json/." dist/lib/json/generated/
           install -m 755 "$RUNNER_TEMP/heart/grpc-server" dist/anytypeHelper
+          # Unofficial builds use Heart's isolated dev namespace for MCP.
+          install -m 755 "$RUNNER_TEMP/heart/anytype-mcp-dev" dist/anytype-mcp
       - run: bun install --frozen-lockfile
       - run: |
           bun run update:locale
@@ -103,6 +108,8 @@ jobs:
             codesign --verify --deep --strict "$app"
             resources="$app/Contents/Resources"
             cp dist/Anytype-mac-arm64.zip output/
+            # electron-updater compares against Darwin, not the macOS marketing version.
+            printf "\nminimumSystemVersion: '22.0.0'\n" >> dist/dsc-mac.yml
           else
             "${builder[@]}" --linux AppImage --x64
             resources=dist/linux-unpacked/resources
@@ -110,13 +117,14 @@ jobs:
           fi
           helper="$resources/app.asar.unpacked/dist/anytypeHelper"
           test -x "$helper"
+          test -x "$resources/app.asar.unpacked/dist/anytype-mcp"
+          # Official Heart archives may carry Go's +dirty suffix. Require the exact tag commit too.
           for f in "$RUNNER_TEMP/heart/grpc-server" "$helper"; do
-            go version -m "$f" | awk -v v="v$(cat middleware.version)" '
-              $1=="mod" && $2=="github.com/anyproto/anytype-heart" && $3==v { found=1 }
-              $1=="build" && $2~/^vcs.revision=/ { rev=$2 }
-              END { if (!found || !rev) exit 1; print rev }' >> "$RUNNER_TEMP/revisions"
+            go version -m "$f" | awk -v v="v$(cat middleware.version)" -v rev="$HEART_REVISION" '
+              $1=="mod" && $2=="github.com/anyproto/anytype-heart" && ($3==v || $3==(v "+dirty")) { found=1 }
+              $1=="build" && $2==("vcs.revision=" rev) { matched=1 }
+              END { if (!found || !matched) exit 1 }'
           done
-          test "$(sort -u "$RUNNER_TEMP/revisions" | wc -l)" -eq 1
           grep -F 'github.com/dsc-sgu/anytype-ts/releases/latest/download' "$resources/app-update.yml"
           cp "dist/dsc-$PLATFORM.yml" output/
           grep -Fx "version: $VERSION" "output/dsc-$PLATFORM.yml"
