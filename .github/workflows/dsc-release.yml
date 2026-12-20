@@ -93,7 +93,7 @@ jobs:
       - name: Build the tagged desktop sources
         run: |
           bash scripts/generate-protos.sh --from-dist
-          node node_modules/vitest/vitest.mjs run electron/ts/update.test.ts src/ts/lib/util/chat.test.ts src/ts/lib/focus.test.ts src/ts/component/util/chatCounter.test.ts
+          node node_modules/vitest/vitest.mjs run electron/ts/update.test.ts src/ts/docs/help/whatsNew/dsc.test.ts src/ts/lib/util/data.test.ts src/ts/lib/util/chat.test.ts src/ts/lib/focus.test.ts src/ts/component/util/chatCounter.test.ts
           CGO_ENABLED=0 bun run build:nmh
           bun run build
       - name: Build native package and updater manifest
