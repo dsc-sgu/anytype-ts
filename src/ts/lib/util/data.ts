@@ -52,6 +52,9 @@ export interface TreeNode {
  */
 class UtilData {
 
+	// Debounced saves write to Heart without updating the observable block. Remember
+	// which store snapshot is stale until the editor flushes or a peer updates it.
+	private staleText = new WeakMap<I.Block, { text: string; marks: I.Mark[] }>();
 	private spacesPreloaded = false;
 	private cleanupSuggestionsTimeout = 0;
 	private treeProbeSubId = '';
@@ -676,17 +679,35 @@ class UtilData {
 			return;
 		};
 
-		// Skip no-op writes: merely placing or removing the cursor (blur flushes,
-		// shortcut save-keys) must not emit a text write — block text is
-		// whole-value last-writer-wins, so re-sending unchanged content can still
-		// destroy a concurrent peer edit on merge
-		if ((String(block.content.text || '') === text) && U.Common.compareJSON(block.content.marks || [], marks)) {
+		// Focus changes must not re-send unchanged text over a concurrent peer edit.
+		// But after A → B (debounced) → A, the store still says A while Heart has B.
+		const stale = this.staleText.get(block);
+		const { text: storedText, marks: storedMarks } = block.content;
+		const matchesStore = (String(storedText || '') === text) && U.Common.compareJSON(storedMarks || [], marks);
+		const isStale = stale && (stale.text === storedText) && (stale.marks === storedMarks);
+
+		if (matchesStore && !isStale) {
+			this.staleText.delete(block);
 			callBack?.({ error: { code: 0 } });
 			return;
 		};
 
+		if (matchesStore) {
+			// Don't let Enter skip the restore while it is in flight. An older
+			// response must not clear a newer debounced edit on the same block.
+			const done = callBack;
+			callBack = (message: any) => {
+				if (!message.error.code && (this.staleText.get(block) === stale)) {
+					this.staleText.delete(block);
+				};
+				done?.(message);
+			};
+		} else
 		if (update) {
+			this.staleText.delete(block);
 			S.Block.updateContent(rootId, blockId, { text, marks });
+		} else {
+			this.staleText.set(block, { text: storedText, marks: storedMarks });
 		};
 
 		C.BlockTextSetText(rootId, blockId, text, marks, focus.state.range, callBack);
